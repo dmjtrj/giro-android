@@ -2,10 +2,12 @@
 <!--
     Служба нужна только для окна поверх шторки и системных окон: она не читает
     содержимое экрана (canRetrieveWindowContent=false) и не подписана на события.
+    isAccessibilityTool не ставим: по политике Google Play флаг положен только
+    приложениям, чья главная цель — помощь людям с инвалидностью. Наше объявление
+    в Play Console — «App functionality», без сбора данных.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="false"
     android:description="@string/accessibility_description"
-    android:isAccessibilityTool="true"
     android:notificationTimeout="0" />

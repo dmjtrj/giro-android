@@ -54,7 +54,9 @@
         </service>
 
         <!-- Плитка в быстрых настройках: без категории — в редакторе шторки она
-             в разделе «Из установленных приложений» -->
+             в разделе «Из установленных приложений». Без ACTIVE_TILE: система сама
+             подключает службу при открытии шторки, поэтому плитка живая и после
+             перезапуска телефона -->
         <service
             android:name=".tile.CueTileService"
             android:exported="true"
@@ -64,10 +66,6 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
-            <!-- Плитка обновляется сама, когда эффект включают в приложении или из уведомления -->
-            <meta-data
-                android:name="android.service.quicksettings.ACTIVE_TILE"
-                android:value="true" />
             <!-- TalkBack озвучивает плитку как переключатель -->
             <meta-data
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"

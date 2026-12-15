@@ -67,7 +67,7 @@ public final class MainActivity extends ThemedActivity implements CueOverlayServ
             return;
         }
         powerButton.setOnClickListener(v -> {
-            if (CueOverlayService.isRunning()) {
+            if (CueOverlayService.isDesiredRunning()) {
                 haptics.play(HapticEffect.CUES_OFF);
                 CueOverlayService.stop(this);
                 showState(false);
@@ -85,7 +85,9 @@ public final class MainActivity extends ThemedActivity implements CueOverlayServ
             requestStart();
         } else {
             pendingStart = false;
-            showState(CueOverlayService.isRunning());
+            // Намерение, а не живость службы: в тёплом окне служба ещё дышит,
+            // но пользователь уже всё выключил
+            showState(CueOverlayService.isDesiredRunning());
         }
     }
 

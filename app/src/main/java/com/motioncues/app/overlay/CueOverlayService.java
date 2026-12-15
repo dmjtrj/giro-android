@@ -58,20 +58,34 @@ public final class CueOverlayService extends Service {
     private static final String ACTION_START = "com.motioncues.app.action.START";
     private static final String ACTION_STOP = "com.motioncues.app.action.STOP";
     private static final String EXTRA_FROM_NOTIFICATION = "from_notification";
+    /** Пришёл через startForegroundService — на такой старт обязателен вызов startForeground. */
+    private static final String EXTRA_START_CONTRACT = "start_contract";
     private static final String CHANNEL_ID = "cues";
     private static final int NOTIFICATION_ID = 1;
+    /**
+     * Тёплое окно после выключения: служба ещё работает, поэтому система не замораживает
+     * процесс — повторное включение за это время мгновенно. Точки и уведомление
+     * при этом гаснут сразу; окно и датчики тихо живут до конца окна.
+     */
+    private static final long STOP_DELAY_MS = 5000;
 
     private static final CopyOnWriteArraySet<StateListener> listeners = new CopyOnWriteArraySet<>();
     private static volatile boolean running;
+    /** О чём пользователь просил в последний раз; может опережать реальное состояние. */
+    private static volatile boolean desired;
     /** Открыт ли экран приложения — тогда точки скрыты. Только главный поток. */
     private static boolean appInForeground;
     private static CueOverlayService current;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable stopForReal = this::stopSelf;
     private WindowManager windowManager;
     private CueOverlayView overlayView;
     private MotionEngine engine;
     private AppSettings settings;
+    private Notification notification;
+    /** Вызван ли startForeground; сбрасывается только пересозданием службы. */
+    private boolean foreground;
     private boolean receiverRegistered;
 
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (prefs, key) -> {
@@ -101,13 +115,22 @@ public final class CueOverlayService extends Service {
     };
 
     public static void start(Context context) {
-        context.startForegroundService(new Intent(context, CueOverlayService.class).setAction(ACTION_START));
+        desired = true;
+        Intent intent = new Intent(context, CueOverlayService.class).setAction(ACTION_START);
+        if (running) {
+            // Служба уже работает — дешёвый рестарт: уведомление не перезапостится
+            context.startService(intent);
+        } else {
+            context.startForegroundService(intent.putExtra(EXTRA_START_CONTRACT, true));
+        }
     }
 
     public static void stop(Context context) {
-        if (running) {
-            context.startService(new Intent(context, CueOverlayService.class).setAction(ACTION_STOP));
+        if (!desired) {
+            return;
         }
+        desired = false;
+        context.startService(new Intent(context, CueOverlayService.class).setAction(ACTION_STOP));
     }
 
     /** Экраны приложения сообщают, открыты ли они: пока открыты, точки эффекта скрыты. */
@@ -120,6 +143,14 @@ public final class CueOverlayService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /**
+     * О чём пользователь просил в последний раз. Кнопке и плитке нужна именно она:
+     * во время отложенной остановки эффект уже погашен, хотя служба ещё жива.
+     */
+    public static boolean isDesiredRunning() {
+        return desired;
     }
 
     /** Можно ли показать точки: есть разрешение «Поверх других окон» или работает режим «Поверх шторки». */
@@ -137,7 +168,7 @@ public final class CueOverlayService extends Service {
             return;
         }
         service.handler.post(() -> {
-            if (current != service || service.overlayView == null) {
+            if (current != service || service.overlayView == null || !desired) {
                 return;
             }
             service.hideOverlay();
@@ -163,23 +194,46 @@ public final class CueOverlayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action)) {
+            boolean wasDesired = desired;
+            desired = false;
             // Выключение из уведомления — тот же отклик, что и с главного экрана
-            if (running && intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) {
+            if (wasDesired && intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) {
                 Haptics.get(this).play(HapticEffect.CUES_OFF);
             }
-            stopSelf();
+            if (overlayView == null) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            // Точки гаснут и уведомление уходит сразу, но окно и датчики живут
+            // ещё немного — тёплое окно для повторного включения
+            overlayView.setHidden(true);
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            foreground = false;
+            handler.removeCallbacks(stopForReal);
+            handler.postDelayed(stopForReal, STOP_DELAY_MS);
             return START_NOT_STICKY;
         }
 
-        // startForeground обязателен даже если сразу выходим — иначе система уронит приложение
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification());
+        desired = true;
+        handler.removeCallbacks(stopForReal);
+        // startForeground обязателен при контракте startForegroundService — иначе
+        // система уронит приложение; при дешёвом рестарте он не нужен
+        if (!foreground || intent.getBooleanExtra(EXTRA_START_CONTRACT, false)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification());
+            }
+            foreground = true;
         }
-        if (overlayView == null && !showOverlay()) {
-            stopSelf();
-            return START_NOT_STICKY;
+        if (overlayView == null) {
+            if (!showOverlay()) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        } else {
+            // Включили снова, пока ждали остановку, — точки проявляются в том же окне
+            overlayView.setHidden(appInForeground);
         }
         setRunning(true);
         return START_NOT_STICKY;
@@ -195,6 +249,7 @@ public final class CueOverlayService extends Service {
     public void onDestroy() {
         current = null;
         hideOverlay();
+        desired = false;
         setRunning(false);
         super.onDestroy();
     }
@@ -274,6 +329,9 @@ public final class CueOverlayService extends Service {
     }
 
     private Notification buildNotification() {
+        if (notification != null) {
+            return notification;
+        }
         NotificationManager manager = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
                 getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
@@ -287,7 +345,7 @@ public final class CueOverlayService extends Service {
                         .putExtra(EXTRA_FROM_NOTIFICATION, true),
                 PendingIntent.FLAG_IMMUTABLE);
 
-        return new Notification.Builder(this, CHANNEL_ID)
+        notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(getString(R.string.notification_title))
                 .setContentText(getString(R.string.notification_text))
@@ -297,6 +355,7 @@ public final class CueOverlayService extends Service {
                 .setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .build();
+        return notification;
     }
 
     private void setRunning(boolean value) {
