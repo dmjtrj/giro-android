@@ -112,27 +112,35 @@ public final class SettingsActivity extends ThemedActivity {
 
     private void setupAboveSystem() {
         findViewById(R.id.above_system_row).setOnClickListener(v -> {
-            boolean enable = !settings.aboveSystem();
+            boolean enable = !isAboveSystemActive();
             haptics.play(enable ? HapticEffect.TOGGLE_ON : HapticEffect.TOGGLE_OFF);
             settings.setAboveSystem(enable);
             updateAboveSystem();
-            if (enable && !CueAccessibilityService.isEnabled(this)) {
+            if (enable && !CueAccessibilityService.isConnected()) {
                 showAccessibilityDialog();
             }
         });
     }
 
+    /** Режим действительно работает: настройка включена и служба подключена. */
+    private boolean isAboveSystemActive() {
+        return settings.aboveSystem() && CueAccessibilityService.isConnected();
+    }
+
     private void updateAboveSystem() {
-        boolean enabled = settings.aboveSystem();
         MaterialSwitch toggle = findViewById(R.id.above_system_switch);
-        toggle.setChecked(enabled);
         TextView summary = findViewById(R.id.above_system_summary);
-        if (!enabled) {
-            summary.setText(R.string.above_system_summary_off);
-        } else if (CueAccessibilityService.isEnabled(this)) {
+        if (isAboveSystemActive()) {
+            toggle.setChecked(true);
             summary.setText(R.string.above_system_summary_on);
-        } else {
+        } else if (settings.aboveSystem()) {
+            // Настройка включена, но служба не подключена: система могла выключить её
+            // после переустановки приложения или принудительной остановки
+            toggle.setChecked(false);
             summary.setText(R.string.above_system_summary_needs_service);
+        } else {
+            toggle.setChecked(false);
+            summary.setText(R.string.above_system_summary_off);
         }
     }
 

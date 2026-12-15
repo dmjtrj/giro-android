@@ -25,6 +25,16 @@ public final class CueAccessibilityService extends AccessibilityService {
         return current;
     }
 
+    /**
+     * Подключена ли служба прямо сейчас. Честнее {@link #isEnabled}: в системном списке
+     * служба может числиться включённой, но не быть подключённой — например, после
+     * переустановки приложения или принудительной остановки, пока пользователь не
+     * включит её в настройках заново.
+     */
+    public static boolean isConnected() {
+        return current != null;
+    }
+
     /** Включена ли служба в настройках специальных возможностей. */
     public static boolean isEnabled(Context context) {
         AccessibilityManager manager = context.getSystemService(AccessibilityManager.class);

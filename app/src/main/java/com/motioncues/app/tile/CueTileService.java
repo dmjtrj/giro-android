@@ -21,8 +21,10 @@ import com.motioncues.app.overlay.CueOverlayService;
  * Плитка «Сигналы движения» в быстрых настройках: включает и выключает эффект прямо
  * из шторки — с теми же вибрациями, что и кнопка в приложении.
  *
- * <p>Плитка «активная»: когда эффект включают или выключают в приложении или из
- * уведомления, она обновляется сама ({@link #refresh}). Долгое нажатие открывает
+ * <p>Плитка обычная (без {@code ACTIVE_TILE}): при каждом открытии шторки система
+ * сама подключает службу, и {@link #onStartListening} ставит актуальное состояние —
+ * поэтому плитка работает и после перезапуска телефона. Пока шторка открыта, смену
+ * состояния плитка узнаёт через {@link CueOverlayService}. Долгое нажатие открывает
  * настройки точек — система находит экран с действием {@code QS_TILE_PREFERENCES}.
  */
 public final class CueTileService extends TileService implements CueOverlayService.StateListener {
@@ -63,7 +65,7 @@ public final class CueTileService extends TileService implements CueOverlayServi
     @Override
     public void onClick() {
         Haptics haptics = Haptics.get(this);
-        if (CueOverlayService.isRunning()) {
+        if (CueOverlayService.isDesiredRunning()) {
             haptics.play(HapticEffect.CUES_OFF);
             CueOverlayService.stop(this);
             updateTile(false);
